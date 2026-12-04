@@ -197,7 +197,7 @@
         const v = String(value ?? "");
         return '"' + v.replace(/"/g, '""') + '"';
       }).join(",")).join("\r\n");
-      const url = URL.createObjectURL(new Blob(["\\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+      const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
       const link = document.createElement("a");
       link.href = url; link.download = filename; link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -247,7 +247,7 @@
       listMessage.style.color = "#687087";
       listMessage.textContent = "Membaca file CSV...";
       try {
-        const parsed = parseCsv((await file.text()).replace(/^\\uFEFF/, ""));
+        const parsed = parseCsv((await file.text()).replace(/^\uFEFF/, ""));
         if (parsed.length < 2) throw new Error("File CSV belum berisi baris akun.");
         const headers = parsed[0].map(h => h.trim().toLowerCase());
         const required = ["full_name", "username", "password", "role", "class_level"];
