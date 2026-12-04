@@ -14,8 +14,17 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return reply({ error: "Method tidak diizinkan." }, 405);
 
   const url = Deno.env.get("SUPABASE_URL")!;
-  const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  // Supabase Edge Functions menyediakan kumpulan key baru sebagai JSON.
+  // Publishable key dipakai untuk memvalidasi sesi pengguna.
+  // Secret key hanya dipakai di server untuk operasi admin (melewati RLS).
+  const publishableKeys = JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") || "{}");
+  const secretKeys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") || "{}");
+  const anonKey = publishableKeys.default;
+  const serviceKey = secretKeys.default;
+
+  if (!anonKey || !serviceKey) {
+    return reply({ error: "Konfigurasi Supabase Publishable/Secret Key tidak tersedia pada Edge Function." }, 500);
+  }
   const authHeader = req.headers.get("Authorization") || "";
 
   const admin = createClient(url, serviceKey, { auth: { persistSession: false } });
