@@ -71,6 +71,7 @@
       .eq("user_id",session.user.id).single();
     if(error||!profile){await client.auth.signOut();msg("Profil akun belum tersedia. Hubungi administrator.",true);return;}
     window.DKV_PROFILE=profile;
+    window.dispatchEvent(new CustomEvent("dkv:profile-ready",{detail:profile}));
     if(typeof window.DKV_useUserData==="function")window.DKV_useUserData(session.user);
     const {data:rows}=await client.from("module_progress")
       .select("module_key,completed,note").eq("user_id",session.user.id);
