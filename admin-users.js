@@ -85,7 +85,13 @@
           <section class="panel">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
               <h3 style="margin:0">Daftar pengguna</h3>
-              <button class="btn light" id="dkvRefreshUsers" type="button">Muat ulang</button>
+              <div style="display:flex;gap:7px;flex-wrap:wrap">
+                <button class="btn light" id="dkvRefreshUsers" type="button">Muat ulang</button>
+                <button class="btn light" id="dkvExportUsers" type="button">Export CSV</button>
+                <button class="btn light" id="dkvTemplateUsers" type="button">Template CSV</button>
+                <button class="btn light" id="dkvImportUsers" type="button">Import CSV</button>
+                <input id="dkvImportFile" type="file" accept=".csv,text/csv" hidden>
+              </div>
             </div>
             <div class="admin-stats">
               <div class="admin-stat"><span class="tiny">Kelas X</span><strong id="dkvCountX">—</strong></div>
@@ -185,6 +191,114 @@
       document.getElementById(id).addEventListener("change", renderUsers);
     });
     document.getElementById("dkvRefreshUsers").addEventListener("click", loadUsers);
+
+    function downloadCsv(filename, rows) {
+      const csv = rows.map(row => row.map(value => {
+        const v = String(value ?? "");
+        return '"' + v.replace(/"/g, '""') + '"';
+      }).join(",")).join("\r\n");
+      const url = URL.createObjectURL(new Blob(["\\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url; link.download = filename; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function parseCsv(text) {
+      const rows = []; let row = [], value = "", quoted = false;
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i], next = text[i + 1];
+        if (ch === '"' && quoted && next === '"') { value += '"'; i++; }
+        else if (ch === '"') quoted = !quoted;
+        else if (ch === "," && !quoted) { row.push(value); value = ""; }
+        else if ((ch === "\n" || ch === "\r") && !quoted) {
+          if (ch === "\r" && next === "\n") i++;
+          row.push(value); value = "";
+          if (row.some(cell => cell.trim() !== "")) rows.push(row);
+          row = [];
+        } else value += ch;
+      }
+      row.push(value);
+      if (row.some(cell => cell.trim() !== "")) rows.push(row);
+      return rows;
+    }
+
+    document.getElementById("dkvExportUsers").addEventListener("click", () => {
+      const rows = [["full_name", "username", "role", "class_level", "created_at"]];
+      allUsers.forEach(u => rows.push([u.full_name, u.username, u.role, u.class_level || "", u.created_at || ""]));
+      downloadCsv("dkv-learning-lab-pengguna.csv", rows);
+    });
+
+    document.getElementById("dkvTemplateUsers").addEventListener("click", () => {
+      downloadCsv("template-import-pengguna-dkv.csv", [
+        ["full_name", "username", "password", "role", "class_level"],
+        ["Nama Siswa", "siswa02", "GantiPassword123", "student", "X"],
+        ["Nama Guru", "guru02", "GantiPassword123", "teacher", ""]
+      ]);
+    });
+
+    const importInput = document.getElementById("dkvImportFile");
+    document.getElementById("dkvImportUsers").addEventListener("click", () => importInput.click());
+    importInput.addEventListener("change", async () => {
+      const file = importInput.files?.[0];
+      if (!file) return;
+      const listMessage = document.getElementById("dkvListMessage");
+      const importButton = document.getElementById("dkvImportUsers");
+      importButton.disabled = true;
+      listMessage.style.color = "#687087";
+      listMessage.textContent = "Membaca file CSV...";
+      try {
+        const parsed = parseCsv((await file.text()).replace(/^\\uFEFF/, ""));
+        if (parsed.length < 2) throw new Error("File CSV belum berisi baris akun.");
+        const headers = parsed[0].map(h => h.trim().toLowerCase());
+        const required = ["full_name", "username", "password", "role", "class_level"];
+        const missing = required.filter(h => !headers.includes(h));
+        if (missing.length) throw new Error("Kolom wajib belum lengkap: " + missing.join(", "));
+        const index = Object.fromEntries(required.map(h => [h, headers.indexOf(h)]));
+        let success = 0, failed = 0;
+        const errors = [];
+        const seen = new Set();
+        const records = parsed.slice(1).filter(r => r.some(v => v.trim()));
+        if (records.length > 200) throw new Error("Maksimal 200 akun per file. Bagi file menjadi beberapa bagian.");
+        for (let i = 0; i < records.length; i++) {
+          const r = records[i];
+          const item = Object.fromEntries(required.map(h => [h, (r[index[h]] || "").trim()]));
+          item.username = item.username.toLowerCase();
+          item.role = item.role.toLowerCase();
+          item.class_level = item.class_level.toUpperCase();
+          const line = i + 2;
+          if (seen.has(item.username)) { failed++; errors.push("Baris " + line + ": username berulang di file."); continue; }
+          seen.add(item.username);
+          if (!item.full_name || !/^[a-z0-9._-]{3,30}$/.test(item.username) || item.password.length < 8 ||
+              !["student", "teacher"].includes(item.role) ||
+              (item.role === "student" && !["X", "XI", "XII"].includes(item.class_level)) ||
+              (item.role === "teacher" && item.class_level !== "")) {
+            failed++; errors.push("Baris " + line + ": periksa nama, username, password, peran, dan kelas."); continue;
+          }
+          const { data, error } = await client.functions.invoke("create-user", {
+            body: {
+              full_name: item.full_name, username: item.username, password: item.password,
+              role: item.role, class_level: item.role === "student" ? item.class_level : null
+            }
+          });
+          if (error || data?.error) {
+            failed++;
+            errors.push("Baris " + line + " (" + item.username + "): " + (data?.error || error?.message || "gagal membuat akun"));
+          } else success++;
+          listMessage.textContent = "Memproses " + (i + 1) + "/" + records.length + " akun...";
+        }
+        await loadUsers();
+        listMessage.style.color = failed ? "#b45309" : "#16845f";
+        listMessage.textContent = "Import selesai: " + success + " berhasil, " + failed + " gagal." +
+          (errors.length ? " " + errors.slice(0, 5).join(" ") : "") +
+          (errors.length > 5 ? " Dan " + (errors.length - 5) + " kesalahan lainnya." : "");
+      } catch (err) {
+        listMessage.style.color = "#b45309";
+        listMessage.textContent = "Import dibatalkan: " + err.message;
+      } finally {
+        importButton.disabled = false;
+        importInput.value = "";
+      }
+    });
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
