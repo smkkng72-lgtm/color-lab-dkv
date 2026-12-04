@@ -67,9 +67,15 @@
 
   async function activateSession(session){
     const {data:profile,error}=await client.from("profiles")
-      .select("user_id,username,full_name,role,class_level")
+      .select("user_id,username,full_name,role,class_level,is_active")
       .eq("user_id",session.user.id).single();
     if(error||!profile){await client.auth.signOut();msg("Profil akun belum tersedia. Hubungi administrator.",true);return;}
+    if(profile.is_active===false){
+      await client.auth.signOut();
+      window.DKV_PROFILE=null;
+      msg("Akun ini sedang dinonaktifkan. Hubungi administrator DKV.",true);
+      return;
+    }
     window.DKV_PROFILE=profile;
     window.dispatchEvent(new CustomEvent("dkv:profile-ready",{detail:profile}));
     if(typeof window.DKV_useUserData==="function")window.DKV_useUserData(session.user);
