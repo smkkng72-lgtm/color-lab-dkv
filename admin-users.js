@@ -19,6 +19,10 @@
     #dkvUserAdmin th{color:#687087;background:#f8f9fc}
     #dkvUserAdmin .admin-message{font-size:13px;min-height:22px;margin-top:10px}
     #dkvUserAdmin .admin-count{font-size:12px;color:#687087}
+    #dkvUserAdmin .user-status{font-size:11px;font-weight:700;padding:4px 7px;border-radius:20px;background:#e8f7ef;color:#137547}
+    #dkvUserAdmin .user-status.off{background:#fff1e8;color:#a54b12}
+    #dkvUserAdmin .user-actions{display:flex;gap:5px;flex-wrap:wrap}
+    #dkvUserAdmin .user-actions button{font-size:11px;padding:6px 8px}
     #dkvUserAdmin .admin-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 14px}
     #dkvUserAdmin .admin-stat{background:#f8f9fc;border:1px solid #e7e9f0;border-radius:12px;padding:12px}
     #dkvUserAdmin .admin-stat strong{display:block;font-size:23px;color:#20243a}
@@ -110,8 +114,8 @@
             </div>
             <div class="admin-table-wrap">
               <table>
-                <thead><tr><th>Nama</th><th>Username</th><th>Peran</th><th>Kelas</th></tr></thead>
-                <tbody id="dkvUsersRows"><tr><td colspan="4">Memuat data...</td></tr></tbody>
+                <thead><tr><th>Nama</th><th>Username</th><th>Peran</th><th>Kelas</th><th>Status</th><th>Aksi</th></tr></thead>
+                <tbody id="dkvUsersRows"><tr><td colspan="6">Memuat data...</td></tr></tbody>
               </table>
             </div>
             <div class="admin-message" id="dkvListMessage" role="status"></div>
@@ -153,7 +157,7 @@
 
       count.textContent = filtered.length + " dari " + allUsers.length + " akun ditampilkan";
       if (!filtered.length) {
-        rows.innerHTML = '<tr><td colspan="4">Tidak ada pengguna yang cocok dengan pencarian/filter.</td></tr>';
+        rows.innerHTML = '<tr><td colspan="6">Tidak ada pengguna yang cocok dengan pencarian/filter.</td></tr>';
         return;
       }
       rows.innerHTML = filtered.map(u => `
@@ -162,6 +166,14 @@
           <td>${escapeHtml(u.username || "-")}</td>
           <td>${escapeHtml(u.role || "-")}</td>
           <td>${escapeHtml(u.class_level || "-")}</td>
+          <td><span class="user-status ${u.is_active === false ? "off" : ""}">${u.is_active === false ? "Nonaktif" : "Aktif"}</span></td>
+          <td>${u.role === "admin" ? '<span class="tiny">Dilindungi</span>' : `
+            <div class="user-actions">
+              <button class="btn light" type="button" data-user-action="edit" data-user-id="${escapeHtml(u.user_id)}">Edit</button>
+              <button class="btn light" type="button" data-user-action="password" data-user-id="${escapeHtml(u.user_id)}">Reset sandi</button>
+              <button class="btn light" type="button" data-user-action="toggle" data-user-id="${escapeHtml(u.user_id)}">${u.is_active === false ? "Aktifkan" : "Nonaktifkan"}</button>
+            </div>`}
+          </td>
         </tr>`).join("");
     }
 
@@ -173,10 +185,10 @@
       listMessage.textContent = "";
       const { data, error } = await client
         .from("profiles")
-        .select("full_name,username,role,class_level,created_at")
+        .select("user_id,full_name,username,role,class_level,is_active,created_at")
         .order("created_at", { ascending: false });
       if (error) {
-        rows.innerHTML = '<tr><td colspan="4">Data belum dapat ditampilkan.</td></tr>';
+        rows.innerHTML = '<tr><td colspan="6">Data belum dapat ditampilkan.</td></tr>';
         count.textContent = "";
         listMessage.textContent = "Gagal membaca profiles: " + error.message;
         listMessage.style.color = "#b45309";
@@ -191,6 +203,61 @@
       document.getElementById(id).addEventListener("change", renderUsers);
     });
     document.getElementById("dkvRefreshUsers").addEventListener("click", loadUsers);
+
+    async function manageUser(action, userId, extra = {}) {
+      const listMessage = document.getElementById("dkvListMessage");
+      listMessage.style.color = "#687087";
+      listMessage.textContent = "Menyimpan perubahan...";
+      const { data, error } = await client.functions.invoke("manage-user", {
+        body: { action, user_id: userId, ...extra }
+      });
+      if (error || data?.error) {
+        let detail = data?.error || error?.message || "Terjadi kesalahan.";
+        if (error?.context && typeof error.context.json === "function") {
+          try { const payload = await error.context.json(); if (payload?.error) detail = payload.error; } catch (_) {}
+        }
+        listMessage.style.color = "#b45309";
+        listMessage.textContent = "Gagal: " + detail;
+        return false;
+      }
+      listMessage.style.color = "#16845f";
+      listMessage.textContent = data?.message || "Perubahan berhasil disimpan.";
+      await loadUsers();
+      return true;
+    }
+
+    document.getElementById("dkvUsersRows").addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-user-action]");
+      if (!button) return;
+      const user = allUsers.find(u => u.user_id === button.dataset.userId);
+      if (!user || user.role === "admin") return;
+      const action = button.dataset.userAction;
+
+      if (action === "edit") {
+        const fullName = prompt("Nama lengkap:", user.full_name || "");
+        if (fullName === null) return;
+        if (!fullName.trim()) { alert("Nama lengkap tidak boleh kosong."); return; }
+        let classLevel = user.class_level || "";
+        if (user.role === "student") {
+          classLevel = prompt("Kelas siswa: ketik X, XI, atau XII", classLevel);
+          if (classLevel === null) return;
+          classLevel = classLevel.trim().toUpperCase();
+          if (!["X", "XI", "XII"].includes(classLevel)) { alert("Kelas harus X, XI, atau XII."); return; }
+        }
+        await manageUser("edit_profile", user.user_id, { full_name: fullName.trim(), class_level: user.role === "student" ? classLevel : null });
+      } else if (action === "password") {
+        const password = prompt("Masukkan password baru (minimal 8 karakter) untuk " + user.username + ":");
+        if (password === null) return;
+        if (password.length < 8) { alert("Password minimal 8 karakter."); return; }
+        if (!confirm("Reset password akun " + user.username + "?")) return;
+        await manageUser("reset_password", user.user_id, { password });
+      } else if (action === "toggle") {
+        const active = user.is_active === false;
+        const question = active ? "Aktifkan kembali akun " + user.username + "?" : "Nonaktifkan akun " + user.username + "? Pengguna tidak dapat login, tetapi data belajarnya tetap disimpan.";
+        if (!confirm(question)) return;
+        await manageUser("set_active", user.user_id, { is_active: active });
+      }
+    });
 
     function downloadCsv(filename, rows) {
       const csv = rows.map(row => row.map(value => {
@@ -223,8 +290,8 @@
     }
 
     document.getElementById("dkvExportUsers").addEventListener("click", () => {
-      const rows = [["full_name", "username", "role", "class_level", "created_at"]];
-      allUsers.forEach(u => rows.push([u.full_name, u.username, u.role, u.class_level || "", u.created_at || ""]));
+      const rows = [["full_name", "username", "role", "class_level", "status", "created_at"]];
+      allUsers.forEach(u => rows.push([u.full_name, u.username, u.role, u.class_level || "", u.is_active === false ? "nonaktif" : "aktif", u.created_at || ""]));
       downloadCsv("dkv-learning-lab-pengguna.csv", rows);
     });
 
