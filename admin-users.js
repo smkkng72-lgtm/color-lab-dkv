@@ -19,7 +19,12 @@
     #dkvUserAdmin th{color:#687087;background:#f8f9fc}
     #dkvUserAdmin .admin-message{font-size:13px;min-height:22px;margin-top:10px}
     #dkvUserAdmin .admin-count{font-size:12px;color:#687087}
-    @media(max-width:760px){#dkvUserAdmin .admin-grid{grid-template-columns:1fr}}
+    #dkvUserAdmin .admin-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 14px}
+    #dkvUserAdmin .admin-stat{background:#f8f9fc;border:1px solid #e7e9f0;border-radius:12px;padding:12px}
+    #dkvUserAdmin .admin-stat strong{display:block;font-size:23px;color:#20243a}
+    #dkvUserAdmin .admin-filters{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:8px;margin:12px 0}
+    #dkvUserAdmin .admin-filters input,#dkvUserAdmin .admin-filters select{min-width:0;width:100%;padding:10px;border:1px solid #e7e9f0;border-radius:9px;background:#fff;font:inherit}
+    @media(max-width:760px){#dkvUserAdmin .admin-grid{grid-template-columns:1fr}#dkvUserAdmin .admin-filters{grid-template-columns:1fr}#dkvUserAdmin .admin-stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
   `;
   document.head.appendChild(style);
 
@@ -82,7 +87,21 @@
               <h3 style="margin:0">Daftar pengguna</h3>
               <button class="btn light" id="dkvRefreshUsers" type="button">Muat ulang</button>
             </div>
+            <div class="admin-stats">
+              <div class="admin-stat"><span class="tiny">Kelas X</span><strong id="dkvCountX">—</strong></div>
+              <div class="admin-stat"><span class="tiny">Kelas XI</span><strong id="dkvCountXI">—</strong></div>
+              <div class="admin-stat"><span class="tiny">Kelas XII</span><strong id="dkvCountXII">—</strong></div>
+            </div>
             <p class="admin-count" id="dkvUserCount">Memuat data...</p>
+            <div class="admin-filters">
+              <input id="dkvSearchUsers" type="search" placeholder="Cari nama atau username..." aria-label="Cari pengguna">
+              <select id="dkvFilterRole" aria-label="Filter peran">
+                <option value="">Semua peran</option><option value="student">Siswa</option><option value="teacher">Guru</option><option value="admin">Admin</option>
+              </select>
+              <select id="dkvFilterClass" aria-label="Filter kelas">
+                <option value="">Semua kelas</option><option value="X">Kelas X</option><option value="XI">Kelas XI</option><option value="XII">Kelas XII</option><option value="none">Tanpa kelas</option>
+              </select>
+            </div>
             <div class="admin-table-wrap">
               <table>
                 <thead><tr><th>Nama</th><th>Username</th><th>Peran</th><th>Kelas</th></tr></thead>
@@ -105,6 +124,41 @@
       classField.style.display = roleSelect.value === "student" ? "block" : "none";
     });
 
+    let allUsers = [];
+
+    function renderUsers() {
+      const rows = document.getElementById("dkvUsersRows");
+      const count = document.getElementById("dkvUserCount");
+      const query = document.getElementById("dkvSearchUsers").value.trim().toLowerCase();
+      const role = document.getElementById("dkvFilterRole").value;
+      const classFilter = document.getElementById("dkvFilterClass").value;
+
+      const students = allUsers.filter(u => u.role === "student");
+      document.getElementById("dkvCountX").textContent = students.filter(u => u.class_level === "X").length;
+      document.getElementById("dkvCountXI").textContent = students.filter(u => u.class_level === "XI").length;
+      document.getElementById("dkvCountXII").textContent = students.filter(u => u.class_level === "XII").length;
+
+      const filtered = allUsers.filter(u => {
+        const matchesQuery = !query || (u.full_name || "").toLowerCase().includes(query) || (u.username || "").toLowerCase().includes(query);
+        const matchesRole = !role || u.role === role;
+        const matchesClass = !classFilter || (classFilter === "none" ? !u.class_level : u.class_level === classFilter);
+        return matchesQuery && matchesRole && matchesClass;
+      });
+
+      count.textContent = filtered.length + " dari " + allUsers.length + " akun ditampilkan";
+      if (!filtered.length) {
+        rows.innerHTML = '<tr><td colspan="4">Tidak ada pengguna yang cocok dengan pencarian/filter.</td></tr>';
+        return;
+      }
+      rows.innerHTML = filtered.map(u => `
+        <tr>
+          <td>${escapeHtml(u.full_name || "-")}</td>
+          <td>${escapeHtml(u.username || "-")}</td>
+          <td>${escapeHtml(u.role || "-")}</td>
+          <td>${escapeHtml(u.class_level || "-")}</td>
+        </tr>`).join("");
+    }
+
     async function loadUsers() {
       const rows = document.getElementById("dkvUsersRows");
       const count = document.getElementById("dkvUserCount");
@@ -122,20 +176,14 @@
         listMessage.style.color = "#b45309";
         return;
       }
-      count.textContent = (data || []).length + " akun terdaftar";
-      if (!data || !data.length) {
-        rows.innerHTML = '<tr><td colspan="4">Belum ada pengguna.</td></tr>';
-        return;
-      }
-      rows.innerHTML = data.map((u) => `
-        <tr>
-          <td>${escapeHtml(u.full_name || "-")}</td>
-          <td>${escapeHtml(u.username || "-")}</td>
-          <td>${escapeHtml(u.role || "-")}</td>
-          <td>${escapeHtml(u.class_level || "-")}</td>
-        </tr>`).join("");
+      allUsers = data || [];
+      renderUsers();
     }
 
+    ["dkvSearchUsers", "dkvFilterRole", "dkvFilterClass"].forEach(id => {
+      document.getElementById(id).addEventListener("input", renderUsers);
+      document.getElementById(id).addEventListener("change", renderUsers);
+    });
     document.getElementById("dkvRefreshUsers").addEventListener("click", loadUsers);
 
     form.addEventListener("submit", async (event) => {
